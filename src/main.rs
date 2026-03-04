@@ -43,8 +43,7 @@ struct TreeStat {
 
 #[derive(Debug, Clone, Copy)]
 struct BlobStat {
-    top_lines: usize,
-    total_lines: usize,
+    lines: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,16 +210,15 @@ fn accumulate_tree_stat(
                         .with_context(|| format!("failed to load blob for {}", path.display()))?;
                     let parsed = language.parse_from_slice(blob.content(), config);
                     let computed = BlobStat {
-                        top_lines: parsed.lines(),
-                        total_lines: parsed.summarise().lines(),
+                        lines: parsed.lines(),
                     };
                     blob_cache.insert(key, computed);
                     computed
                 };
 
-                *total += blob_stat.total_lines;
-                if blob_stat.top_lines > 0 {
-                    *langs.entry(language).or_insert(0) += blob_stat.top_lines;
+                *total += blob_stat.lines;
+                if blob_stat.lines > 0 {
+                    *langs.entry(language).or_insert(0) += blob_stat.lines;
                 }
             }
             _ => {}
