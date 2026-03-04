@@ -1,0 +1,21 @@
+[package]
+name = "locoti"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/s1dny/locoti"
+repository = "https://github.com/s1dny/locoti"
+documentation = "https://docs.rs/locoti"
+description = "A fork of Locot. A simple utility for tracking lines of code over time in a Git repository. It outputs CSV for visualization and analysis."
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+tokei = "14.0.0"
+git2 = "0.20.4"
+tempfile = "3.26.0"
+anyhow = "1.0.102"
+csv = "1.4.0"
+serde = "1.0.228"
+chrono = { version = "0.4.44" , features = ["serde"]}
+clap = { version = "4.5.60", features = ["derive"] }
