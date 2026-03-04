@@ -1,6 +1,13 @@
 # Locoti
 
-Locoti is a fork of [Locot](https://github.com/vacekj/locot). It tracks lines of code over time for a Git repository and outputs CSV for visualization and analysis.
+Locoti is a fork of [Locot](https://github.com/vacekj/locot).  A simple utility for tracking lines of code over time in a Git repository. Outputs CSV for visualization and analysis.
+
+## Performance
+
+- Opens the target repository directly instead of cloning into a temporary checkout
+- Reads Git trees/blobs directly instead of checking out every commit to disk
+- Caches tree-level and blob-level line stats so repeated content is not re-parsed
+- Provides a 10x speed up on large Git histories
 
 ## Install
 

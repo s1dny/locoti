@@ -1,12 +1,12 @@
 [package]
 name = "locoti"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 homepage = "https://github.com/s1dny/locoti"
 repository = "https://github.com/s1dny/locoti"
 documentation = "https://docs.rs/locoti"
-description = "A fork of Locot. A simple utility for tracking lines of code over time in a Git repository. It outputs CSV for visualization and analysis."
+description = "A fork of Locot. A simple utility for tracking lines of code over time in a Git repository. Outputs CSV for visualization and analysis."
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
