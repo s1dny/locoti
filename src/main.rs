@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use clap::{Parser, ValueEnum};
-use git2::{Commit, ObjectType, Oid, Repository, Tree};
+use git2::{Commit, ObjectType, Oid, Repository};
+use rustc_hash::FxHashMap;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use tokei::{Config, LanguageType};
@@ -32,13 +33,13 @@ struct CommitStat {
     commit: String,
     date: DateTime<Utc>,
     total: usize,
-    langs: HashMap<LanguageType, usize>,
+    langs: FxHashMap<LanguageType, usize>,
 }
 
 #[derive(Debug, Clone)]
 struct TreeStat {
     total: usize,
-    langs: HashMap<LanguageType, usize>,
+    langs: FxHashMap<LanguageType, usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -119,26 +120,22 @@ fn collect_commit_stats(repo: &Repository) -> Result<Vec<CommitStat>> {
 
     let mut stats = Vec::new();
     let tokei_config = Config::default();
-    let mut tree_cache: HashMap<Oid, TreeStat> = HashMap::new();
-    let mut blob_cache: HashMap<(Oid, LanguageType), BlobStat> = HashMap::new();
+    let mut tree_cache: FxHashMap<Oid, TreeStat> = FxHashMap::default();
+    let mut blob_cache: FxHashMap<(Oid, LanguageType), BlobStat> = FxHashMap::default();
 
     for oid_result in revwalk {
         let oid = oid_result.context("failed to iterate commit IDs in the revision walk")?;
         let commit = repo
             .find_commit(oid)
             .with_context(|| format!("failed to find commit {oid}"))?;
-        let tree_id = commit.tree_id();
-
-        let tree_stat = if let Some(cached) = tree_cache.get(&tree_id) {
-            cached.clone()
-        } else {
-            let tree = commit
-                .tree()
-                .with_context(|| format!("failed to load tree for commit {}", commit.id()))?;
-            let computed = compute_tree_stat(repo, &tree, &tokei_config, &mut blob_cache)?;
-            tree_cache.insert(tree_id, computed.clone());
-            computed
-        };
+        let tree_stat = compute_tree_stat(
+            repo,
+            commit.tree_id(),
+            Path::new(""),
+            &tokei_config,
+            &mut tree_cache,
+            &mut blob_cache,
+        )?;
 
         stats.push(build_commit_stat(&commit, tree_stat)?);
     }
@@ -148,35 +145,22 @@ fn collect_commit_stats(repo: &Repository) -> Result<Vec<CommitStat>> {
 
 fn compute_tree_stat(
     repo: &Repository,
-    tree: &Tree<'_>,
-    config: &Config,
-    blob_cache: &mut HashMap<(Oid, LanguageType), BlobStat>,
-) -> Result<TreeStat> {
-    let mut langs = HashMap::new();
-    let mut total = 0;
-    accumulate_tree_stat(
-        repo,
-        tree,
-        Path::new(""),
-        config,
-        blob_cache,
-        &mut langs,
-        &mut total,
-    )?;
-
-    Ok(TreeStat { total, langs })
-}
-
-fn accumulate_tree_stat(
-    repo: &Repository,
-    tree: &Tree<'_>,
+    tree_id: Oid,
     base: &Path,
     config: &Config,
-    blob_cache: &mut HashMap<(Oid, LanguageType), BlobStat>,
-    langs: &mut HashMap<LanguageType, usize>,
-    total: &mut usize,
-) -> Result<()> {
-    for entry in tree {
+    tree_cache: &mut FxHashMap<Oid, TreeStat>,
+    blob_cache: &mut FxHashMap<(Oid, LanguageType), BlobStat>,
+) -> Result<TreeStat> {
+    if let Some(cached) = tree_cache.get(&tree_id) {
+        return Ok(cached.clone());
+    }
+
+    let tree = repo
+        .find_tree(tree_id)
+        .with_context(|| format!("failed to load tree {tree_id}"))?;
+    let mut langs = FxHashMap::default();
+    let mut total = 0;
+    for entry in &tree {
         let Some(name) = entry.name() else {
             continue;
         };
@@ -192,10 +176,12 @@ fn accumulate_tree_stat(
 
         match entry.kind() {
             Some(ObjectType::Tree) => {
-                let subtree = repo
-                    .find_tree(entry.id())
-                    .with_context(|| format!("failed to load subtree for {}", path.display()))?;
-                accumulate_tree_stat(repo, &subtree, &path, config, blob_cache, langs, total)?;
+                let subtree_stat =
+                    compute_tree_stat(repo, entry.id(), &path, config, tree_cache, blob_cache)?;
+                total += subtree_stat.total;
+                for (language, lines) in &subtree_stat.langs {
+                    *langs.entry(*language).or_insert(0) += *lines;
+                }
             }
             Some(ObjectType::Blob) => {
                 let Some(language) = LanguageType::from_path(&path, config) else {
@@ -216,7 +202,7 @@ fn accumulate_tree_stat(
                     computed
                 };
 
-                *total += blob_stat.lines;
+                total += blob_stat.lines;
                 if blob_stat.lines > 0 {
                     *langs.entry(language).or_insert(0) += blob_stat.lines;
                 }
@@ -225,7 +211,9 @@ fn accumulate_tree_stat(
         }
     }
 
-    Ok(())
+    let tree_stat = TreeStat { total, langs };
+    tree_cache.insert(tree_id, tree_stat.clone());
+    Ok(tree_stat)
 }
 
 fn should_ignore_path(path: &Path, config: &Config) -> bool {

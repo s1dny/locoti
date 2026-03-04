@@ -19,3 +19,9 @@ csv = "1.4.0"
 serde = "1.0.228"
 chrono = { version = "0.4.44" , features = ["serde"]}
 clap = { version = "4.5.60", features = ["derive"] }
+rustc-hash = "2.1.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
