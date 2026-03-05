@@ -1,6 +1,6 @@
 [package]
 name = "locoti"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 homepage = "https://github.com/s1dny/locoti"
@@ -20,6 +20,7 @@ serde = "1.0.228"
 chrono = { version = "0.4.44" , features = ["serde"]}
 clap = { version = "4.5.60", features = ["derive"] }
 rustc-hash = "2.1.1"
+ignore = "0.4.25"
 
 [profile.release]
 lto = "thin"
