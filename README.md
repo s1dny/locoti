@@ -2,12 +2,28 @@
 
 Locoti is a fork of [Locot](https://github.com/vacekj/locot).  A simple utility for tracking lines of code over time in a Git repository. Outputs CSV for visualization and analysis.
 
+## Improvements over Locot
+
+- Reads commit trees directly from the local Git object database instead of cloning and checking out every revision.
+- Caches subtree stats by Git tree ID, so identical trees across history are counted once
+- Caches blob-level parsing and ignore decisions to reduce repeated work during history scans
+- Uses faster hash maps (`rustc_hash::FxHashMap`) in the hot path
+- Improves ignore filtering by respecting `.gitignore` and `.ignore` rules
+- Improves language detection for extensionless files via shebang detection
+
 ## Performance
 
-- Opens the target repository directly instead of cloning into a temporary checkout
-- Reads Git trees/blobs directly instead of checking out every commit to disk
-- Caches tree-level and blob-level line stats so repeated content is not re-parsed
-- Provides a 10x speed up on large Git histories
+```bash
+$ hyperfine 'locoti ./tokei' 'locot --path ./tokei'
+Benchmark 1: locoti ./tokei
+  Time (mean ± σ):     249.2 ms ±   8.6 ms
+ 
+Benchmark 2: locot --path ./tokei
+  Time (mean ± σ):      5.996 s ±  0.088 s
+ 
+Summary
+  locoti ./tokei ran 24.06 times faster than locot --path ./tokei
+```
 
 ## Install
 
