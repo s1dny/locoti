@@ -3,16 +3,22 @@ use chrono::{DateTime, Utc};
 use clap::{Parser, ValueEnum};
 use git2::{Commit, ObjectType, Oid, Repository};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 use terminal_size::{Height, Width, terminal_size};
-use textplots::{AxisBuilder, Chart, LineStyle, Plot, Shape};
+use textplots::{
+    AxisBuilder, Chart, LabelBuilder, LabelFormat, LineStyle, Plot, Shape, TickDisplay,
+    TickDisplayBuilder,
+};
 use tokei::{Config, LanguageType};
+
+const DEFAULT_EXCLUDED_LANGUAGES: &[LanguageType] = &[LanguageType::Sql, LanguageType::Json];
 
 #[derive(ValueEnum, Clone, Debug, Copy)]
 #[clap(rename_all = "kebab_case")]
@@ -31,6 +37,24 @@ struct Args {
     /// Output format
     #[arg(short, long, default_value_t = OutputFormat::Csv, value_enum)]
     format: OutputFormat,
+
+    /// Additional languages to exclude from totals
+    #[arg(
+        long = "exclude-language",
+        value_name = "LANGUAGE",
+        value_parser = parse_language,
+        value_delimiter = ','
+    )]
+    exclude_languages: Vec<LanguageType>,
+
+    /// Include a language that is excluded by default
+    #[arg(
+        long = "include-language",
+        value_name = "LANGUAGE",
+        value_parser = parse_language,
+        value_delimiter = ','
+    )]
+    include_languages: Vec<LanguageType>,
 }
 
 #[derive(Debug)]
@@ -99,13 +123,15 @@ struct HeaderRow {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.format {
-        OutputFormat::Csv => write_output(&args.path),
+        OutputFormat::Csv => write_output(&args),
     }
 }
 
-fn write_output(repo_path: &str) -> Result<()> {
-    let repo = open_repository(repo_path)?;
-    let mut stats = collect_commit_stats(&repo)?;
+fn write_output(args: &Args) -> Result<()> {
+    let repo = open_repository(&args.path)?;
+    let excluded_languages =
+        build_excluded_languages(&args.exclude_languages, &args.include_languages);
+    let mut stats = collect_commit_stats(&repo, &excluded_languages)?;
     stats.sort_by(|a, b| a.date.cmp(&b.date).then(a.commit.cmp(&b.commit)));
 
     if io::stdout().is_terminal() {
@@ -148,6 +174,27 @@ fn write_csv(stats: Vec<CommitStat>) -> Result<()> {
     Ok(())
 }
 
+fn parse_language(value: &str) -> std::result::Result<LanguageType, String> {
+    LanguageType::from_str(value).map_err(|err| err.to_string())
+}
+
+fn build_excluded_languages(
+    additional_excludes: &[LanguageType],
+    includes: &[LanguageType],
+) -> FxHashSet<LanguageType> {
+    let mut excluded = DEFAULT_EXCLUDED_LANGUAGES
+        .iter()
+        .copied()
+        .collect::<FxHashSet<_>>();
+
+    excluded.extend(additional_excludes.iter().copied());
+    for language in includes {
+        excluded.remove(language);
+    }
+
+    excluded
+}
+
 fn write_terminal_graph(stats: &[CommitStat]) -> Result<()> {
     let mut stdout = io::stdout().lock();
     if stats.is_empty() {
@@ -161,12 +208,26 @@ fn write_terminal_graph(stats: &[CommitStat]) -> Result<()> {
         .collect();
     let (width, height) = match terminal_size() {
         Some((Width(width), Height(height))) => (
-            u32::from(width).saturating_sub(1) * 2,
-            u32::from(height).saturating_sub(2) * 2,
+            u32::from(width).saturating_sub(16).max(16) * 2,
+            u32::from(height).saturating_sub(5).max(8) * 2,
         ),
         None => (320, 192),
     };
     let xmax = points.len().saturating_sub(1).max(1) as f32;
+    let ymax = stats
+        .iter()
+        .map(|stat| stat.total)
+        .max()
+        .unwrap_or(0)
+        .max(1) as f32;
+    let start_date = stats
+        .first()
+        .map(|stat| stat.date.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    let end_date = stats
+        .last()
+        .map(|stat| stat.date.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
     drop(stdout);
 
     let shape = if points.len() == 1 {
@@ -175,18 +236,45 @@ fn write_terminal_graph(stats: &[CommitStat]) -> Result<()> {
         Shape::Lines(&points)
     };
 
-    let mut chart = Chart::new(width, height, 0.0, xmax);
     let frame = {
+        let mut chart = Chart::new_with_y_range(width, height, 0.0, xmax, 0.0, ymax);
         let chart_ref = chart
-            .x_axis_style(LineStyle::None)
-            .y_axis_style(LineStyle::None)
+            .x_axis_style(LineStyle::Solid)
+            .y_axis_style(LineStyle::Solid)
+            .x_label_format(LabelFormat::Custom(Box::new(move |value| {
+                format_x_axis_tick(value, xmax, &start_date, &end_date)
+            })))
+            .y_label_format(LabelFormat::Custom(Box::new(format_count_tick)))
+            .y_tick_display(TickDisplay::Sparse)
             .lineplot(&shape);
         chart_ref.borders();
+        chart_ref.axis();
         chart_ref.figures();
-        chart_ref.frame().replace(' ', "\u{2800}")
+        chart_ref.to_string()
     };
     println!("{frame}");
     Ok(())
+}
+
+fn format_x_axis_tick(value: f32, xmax: f32, start_date: &str, end_date: &str) -> String {
+    if value <= 0.0 {
+        start_date.to_string()
+    } else if (value - xmax).abs() < f32::EPSILON {
+        end_date.to_string()
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+fn format_count_tick(value: f32) -> String {
+    let value = value.round().max(0.0);
+    if value >= 1_000_000.0 {
+        format!("{:.1}M", value / 1_000_000.0)
+    } else if value >= 1_000.0 {
+        format!("{:.1}K", value / 1_000.0)
+    } else {
+        format!("{}", value as usize)
+    }
 }
 
 fn open_repository(repo_path: &str) -> Result<Repository> {
@@ -194,7 +282,10 @@ fn open_repository(repo_path: &str) -> Result<Repository> {
         .with_context(|| format!("failed to open the repository at {repo_path}"))
 }
 
-fn collect_commit_stats(repo: &Repository) -> Result<Vec<CommitStat>> {
+fn collect_commit_stats(
+    repo: &Repository,
+    excluded_languages: &FxHashSet<LanguageType>,
+) -> Result<Vec<CommitStat>> {
     let mut revwalk = repo.revwalk().context("failed to create revision walk")?;
     revwalk
         .push_head()
@@ -221,6 +312,7 @@ fn collect_commit_stats(repo: &Repository) -> Result<Vec<CommitStat>> {
             Path::new(""),
             &root_ignore_state,
             &tokei_config,
+            excluded_languages,
             &mut tree_cache,
             &mut blob_cache,
             &mut ignore_file_cache,
@@ -241,6 +333,7 @@ fn compute_tree_stat(
     base: &Path,
     ignore_state: &IgnoreState,
     config: &Config,
+    excluded_languages: &FxHashSet<LanguageType>,
     tree_cache: &mut FxHashMap<Oid, TreeStat>,
     blob_cache: &mut FxHashMap<(Oid, LanguageType), BlobStat>,
     ignore_file_cache: &mut FxHashMap<(Oid, u64), Arc<IgnoreFileData>>,
@@ -308,6 +401,7 @@ fn compute_tree_stat(
                     &path,
                     &active_ignore_state,
                     config,
+                    excluded_languages,
                     tree_cache,
                     blob_cache,
                     ignore_file_cache,
@@ -342,6 +436,9 @@ fn compute_tree_stat(
                     };
                     language
                 };
+                if excluded_languages.contains(&language) {
+                    continue;
+                }
                 let key = (entry.id(), language);
                 let blob_stat = if let Some(cached) = blob_cache.get(&key) {
                     *cached
@@ -650,4 +747,43 @@ fn collect_language_columns(stats: &[CommitStat]) -> Vec<LanguageType> {
     }
 
     columns.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_excluded_languages_include_sql_and_json() {
+        let excluded = build_excluded_languages(&[], &[]);
+
+        assert!(excluded.contains(&LanguageType::Sql));
+        assert!(excluded.contains(&LanguageType::Json));
+    }
+
+    #[test]
+    fn include_languages_remove_default_excludes() {
+        let excluded = build_excluded_languages(&[], &[LanguageType::Sql]);
+
+        assert!(!excluded.contains(&LanguageType::Sql));
+        assert!(excluded.contains(&LanguageType::Json));
+    }
+
+    #[test]
+    fn additional_excludes_are_added_to_defaults() {
+        let excluded = build_excluded_languages(&[LanguageType::Rust], &[]);
+
+        assert!(excluded.contains(&LanguageType::Rust));
+        assert!(excluded.contains(&LanguageType::Sql));
+        assert!(excluded.contains(&LanguageType::Json));
+    }
+
+    #[test]
+    fn x_axis_endpoint_labels_use_dates() {
+        let start = "2024-01-01";
+        let end = "2024-02-03";
+
+        assert_eq!(format_x_axis_tick(0.0, 12.0, start, end), start);
+        assert_eq!(format_x_axis_tick(12.0, 12.0, start, end), end);
+    }
 }

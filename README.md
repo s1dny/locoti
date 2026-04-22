@@ -65,6 +65,8 @@ locoti /path/to/repo > results.csv
 | --- | --- |
 | `<PATH>` | Path to the repository to analyze (default: `.`) |
 | `-f`, `--format <FORMAT>` | Output format (currently `csv`; interactive terminals show a graph, redirected stdout stays CSV) |
+| `--exclude-language <LANGUAGE>` | Exclude an additional language from totals and CSV columns; repeat or comma-separate values |
+| `--include-language <LANGUAGE>` | Include a language that is excluded by default; repeat or comma-separate values |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 
@@ -74,10 +76,10 @@ The CSV contains:
 
 - `Commit`: commit hash
 - `Time`: commit timestamp (UTC, RFC 3339 format)
-- `Total`: total lines counted at that commit
+- `Total`: total lines counted at that commit, after language exclusions
 - Language columns: one column per language with non-zero lines in at least one commit
 
-When stdout is attached to a terminal, `locoti` renders a terminal graph of total LOC over commit history instead of printing CSV rows. Redirect stdout to a file to keep the CSV output unchanged.
+When stdout is attached to a terminal, `locoti` renders a terminal graph of total LOC over commit history instead of printing CSV rows. The graph labels the x-axis endpoints with the first and last commit dates. Redirect stdout to a file to keep the CSV output unchanged.
 
 ### Example output
 
