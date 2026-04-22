@@ -7,9 +7,11 @@ use rustc_hash::FxHashMap;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use terminal_size::{Height, Width, terminal_size};
+use textplots::{AxisBuilder, Chart, LineStyle, Plot, Shape};
 use tokei::{Config, LanguageType};
 
 #[derive(ValueEnum, Clone, Debug, Copy)]
@@ -97,15 +99,23 @@ struct HeaderRow {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.format {
-        OutputFormat::Csv => write_csv(&args.path),
+        OutputFormat::Csv => write_output(&args.path),
     }
 }
 
-fn write_csv(repo_path: &str) -> Result<()> {
+fn write_output(repo_path: &str) -> Result<()> {
     let repo = open_repository(repo_path)?;
     let mut stats = collect_commit_stats(&repo)?;
     stats.sort_by(|a, b| a.date.cmp(&b.date).then(a.commit.cmp(&b.commit)));
 
+    if io::stdout().is_terminal() {
+        write_terminal_graph(&stats)
+    } else {
+        write_csv(stats)
+    }
+}
+
+fn write_csv(stats: Vec<CommitStat>) -> Result<()> {
     let language_columns = collect_language_columns(&stats);
     let mut writer = csv::WriterBuilder::new()
         .has_headers(false)
@@ -135,6 +145,47 @@ fn write_csv(repo_path: &str) -> Result<()> {
     }
 
     writer.flush().context("failed to flush the CSV writer")?;
+    Ok(())
+}
+
+fn write_terminal_graph(stats: &[CommitStat]) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    if stats.is_empty() {
+        writeln!(stdout, "No commits found.").context("failed to write terminal output")?;
+        return Ok(());
+    }
+    let points: Vec<(f32, f32)> = stats
+        .iter()
+        .enumerate()
+        .map(|(index, stat)| (index as f32, stat.total as f32))
+        .collect();
+    let (width, height) = match terminal_size() {
+        Some((Width(width), Height(height))) => (
+            u32::from(width).saturating_sub(1) * 2,
+            u32::from(height).saturating_sub(2) * 2,
+        ),
+        None => (320, 192),
+    };
+    let xmax = points.len().saturating_sub(1).max(1) as f32;
+    drop(stdout);
+
+    let shape = if points.len() == 1 {
+        Shape::Points(&points)
+    } else {
+        Shape::Lines(&points)
+    };
+
+    let mut chart = Chart::new(width, height, 0.0, xmax);
+    let frame = {
+        let chart_ref = chart
+            .x_axis_style(LineStyle::None)
+            .y_axis_style(LineStyle::None)
+            .lineplot(&shape);
+        chart_ref.borders();
+        chart_ref.figures();
+        chart_ref.frame().replace(' ', "\u{2800}")
+    };
+    println!("{frame}");
     Ok(())
 }
 

@@ -47,6 +47,12 @@ Analyze the current repository and save the results:
 locoti > results.csv
 ```
 
+Run interactively in a terminal to see a graph instead of raw CSV rows:
+
+```bash
+locoti
+```
+
 Analyze a specific repository path:
 
 ```bash
@@ -58,7 +64,7 @@ locoti /path/to/repo > results.csv
 | Option | Description |
 | --- | --- |
 | `<PATH>` | Path to the repository to analyze (default: `.`) |
-| `-f`, `--format <FORMAT>` | Output format (currently `csv`) |
+| `-f`, `--format <FORMAT>` | Output format (currently `csv`; interactive terminals show a graph, redirected stdout stays CSV) |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
 
@@ -70,6 +76,8 @@ The CSV contains:
 - `Time`: commit timestamp (UTC, RFC 3339 format)
 - `Total`: total lines counted at that commit
 - Language columns: one column per language with non-zero lines in at least one commit
+
+When stdout is attached to a terminal, `locoti` renders a terminal graph of total LOC over commit history instead of printing CSV rows. Redirect stdout to a file to keep the CSV output unchanged.
 
 ### Example output
 

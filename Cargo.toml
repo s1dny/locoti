@@ -21,6 +21,8 @@ chrono = { version = "0.4.44" , features = ["serde"]}
 clap = { version = "4.5.60", features = ["derive"] }
 rustc-hash = "2.1.1"
 ignore = "0.4.25"
+terminal_size = "0.4.3"
+textplots = "0.8.7"
 
 [profile.release]
 lto = "thin"
